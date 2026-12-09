@@ -1,5 +1,17 @@
 = Changelog
 
+== Version 0.9.4
+
+Date: 2026-12-09
+
+- `execute!`, `fetch`, `fetch-one`, `insert!`, `insert-multi!`, `update!` and
+  `delete!` close the connection they open when given a dbspec, uri or
+  DataSource instead of a connection. It used to stay open with nothing
+  holding it, one per call, and a pooled DataSource never got it back. A
+  connection passed in is still left open. `prepared-statement` and
+  `fetch-lazy` return objects tied to the connection, so pass them an open one.
+- The impl test no longer writes a `mem:` file into the working directory.
+
 == Version 0.9.3
 
 Date: 2026-08-11

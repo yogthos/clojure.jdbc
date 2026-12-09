@@ -10,7 +10,7 @@ Add the following dependency to your project:
 
 ```clojure
 {:deps {io.github.yogthos/clojure.jdbc {:git/tag "v0.9.4"
-                                        :git/sha "6e65e92"}}}
+                                        :git/sha "c88d77f"}}}
 ```
 
 You also need to add an entry for the java driver that you need. For instance, for `Postgres`:

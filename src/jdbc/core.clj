@@ -99,6 +99,27 @@
          (.close conn)
          (throw t))))))
 
+(defn- owns-connection?
+  "True when `conn` is not a connection but something one is opened from: a
+  dbspec, a uri, or a DataSource. The connection an operation opens from one
+  belongs to that operation, which has to close it."
+  [conn]
+  (or (map? conn)
+      (string? conn)
+      (instance? java.net.URI conn)
+      (instance? javax.sql.DataSource conn)))
+
+(declare connection)
+
+(defn- call-with-connection
+  "Call (f rconn) with the java.sql.Connection for `conn`. One opened here from
+  a dbspec, uri or DataSource is closed once f returns."
+  [conn f]
+  (if (owns-connection? conn)
+    (with-open [c (connection conn)]
+      (f (proto/connection c)))
+    (f (proto/connection conn))))
+
 (defn prepared-statement?
   "Check if specified object is prepared statement."
   [obj]
@@ -115,7 +136,10 @@
   - :holdability - A keyword indicating whether cursors should be held or closed on commit. Either :hold or :close.
   - :returning - Either true or :all, to indicate that the generated keys for new rows should be returned, or a sequence of keywords indicating the names of rows to return.
 
-  More information about these options can be found in the [javadoc](https://docs.oracle.com/javase/8/docs/api/java/sql/ResultSet.html)."
+  More information about these options can be found in the [javadoc](https://docs.oracle.com/javase/8/docs/api/java/sql/ResultSet.html).
+
+  The statement belongs to the connection, so pass an open connection: one
+  opened here from a dbspec or DataSource is never closed."
   ([conn sqlvec] (prepared-statement conn sqlvec {}))
   ([conn sqlvec options]
    (let [conn (proto/connection conn)]
@@ -130,8 +154,7 @@
   This function also accepts sqlvec format."
   ([conn q] (execute! conn q {}))
   ([conn q opts]
-   (let [rconn (proto/connection conn)]
-     (proto/execute q rconn opts))))
+   (call-with-connection conn #(proto/execute q % opts))))
 
 (defn fetch
   "Fetch eagerly results executing a query.
@@ -144,8 +167,7 @@
   as query parameter."
   ([conn q] (fetch conn q {}))
   ([conn q opts]
-   (let [rconn (proto/connection conn)]
-     (proto/fetch q rconn opts))))
+   (call-with-connection conn #(proto/fetch q % opts))))
 
 (defn fetch-one
   "Fetch eagerly one result executing a query."
@@ -172,6 +194,8 @@
   - :holdability - A keyword indicating whether cursors should be held or closed on commit. Either :hold or :close.
 
   More information about these options can be found in the [javadoc](https://docs.oracle.com/javase/8/docs/api/java/sql/ResultSet.html)."
+  ;; the cursor outlives this call, so a connection opened here from a dbspec
+  ;; or DataSource is not closed by it; pass an open connection
   ([conn q] (fetch-lazy conn q {}))
   ([conn q options]
    (let [^Connection conn (proto/connection conn)
@@ -202,7 +226,7 @@
   to SQL entities."
   ([conn table row] (insert! conn table row {}))
   ([conn table row opts]
-   (insert/insert-rows! (proto/connection conn) table [row] opts)))
+   (call-with-connection conn #(insert/insert-rows! % table [row] opts))))
 
 (defn insert-multi!
   "Given a database connection, a table name and a sequence of maps for
@@ -222,9 +246,9 @@
 
   The :entities option specifies how to convert the table name and column
   names to SQL entities."
-  ([conn table rows] (insert/insert-rows! (proto/connection conn) table rows {}))
+  ([conn table rows] (insert-multi! conn table rows {}))
   ([conn table rows opts]
-   (insert/insert-rows! (proto/connection conn) table rows opts)))
+   (call-with-connection conn #(insert/insert-rows! % table rows opts))))
 
 (defn update!
   "Given a database connection, a table name, a map of column values to set and a
@@ -239,7 +263,7 @@
   ([conn table set-map where-clause opts]
    (let [{:keys [entities] :as opts}
          (merge {:entities identity} opts)]
-      (execute! (proto/connection conn) (util/update-sql table set-map where-clause entities) opts))))
+      (execute! conn (util/update-sql table set-map where-clause entities) opts))))
 
 (defn delete!
   "Given a database connection, a table name and a where clause of columns to match,
@@ -258,7 +282,7 @@
                       (into [(str "DELETE FROM " (util/table-str table entities)
                                   (when-not (str/blank? where) (str " WHERE " where)))]
                             params))]
-     (execute! (proto/connection conn) (delete-sql table where-clause entities) opts))))
+     (execute! conn (delete-sql table where-clause entities) opts))))
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Transactions
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;

@@ -339,3 +339,36 @@
       (is (= "" output) "update! should not print debug output to stdout"))))
 
 
+
+;; Given something that is not a connection (a dbspec, a uri, a DataSource),
+;; the one-shot operations open a connection of their own. They have to close
+;; it: nothing else holds a reference to it, and a DataSource backed by a pool
+;; never gets it back otherwise.
+(defn- recording-datasource [url opened]
+  (reify javax.sql.DataSource
+    (getConnection [_]
+      (let [c (java.sql.DriverManager/getConnection url)]
+        (swap! opened conj c)
+        c))))
+
+(deftest owned-connections-are-closed
+  (let [f (java.io.File/createTempFile "jdbc-owned" ".db")
+        opened (atom [])
+        ds (recording-datasource (str "jdbc:sqlite:" (.getPath f)) opened)]
+    (try
+      (jdbc/execute! ds "create table t (x integer)")
+      (jdbc/insert! ds :t {:x 1})
+      (jdbc/insert-multi! ds :t [{:x 2} {:x 3}])
+      (jdbc/update! ds :t {:x 4} ["x = ?" 3])
+      (jdbc/delete! ds :t ["x = ?" 2])
+      (is (= [{:x 1} {:x 4}] (jdbc/fetch ds "select x from t order by x")))
+      (is (= {:x 1} (jdbc/fetch-one ds "select x from t order by x")))
+      (is (= 7 (count @opened)))
+      (is (every? #(.isClosed ^java.sql.Connection %) @opened))
+      (finally (.delete f))))
+  (testing "a connection passed in is left open"
+    (with-open [conn (jdbc/connection sqlite-dbspec3)]
+      (jdbc/execute! conn "create table t (x integer)")
+      (jdbc/insert! conn :t {:x 1})
+      (jdbc/fetch conn "select * from t")
+      (is (not (.isClosed ^java.sql.Connection (proto/connection conn)))))))
